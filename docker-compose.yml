@@ -1,0 +1,50 @@
+# Serviços: API (gunicorn), Redis, worker Celery e Celery Beat (tarefas diárias:
+# lembrete D+30 e suspensão D+35 das contas).
+# O banco de dados NÃO está aqui: use DATABASE_URL no .env (ex.: Supabase) ou
+# adicione um serviço postgres e as variáveis POSTGRES_*.
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  web:
+    build: .
+    container_name: isge_api
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "0"   # em produção as tasks vão para o worker
+    depends_on: [redis]
+    ports:
+      - "10000:10000"  # Render exige porta 10000
+    volumes:
+      - ./media:/app/media
+      - ./staticfiles:/app/staticfiles
+    command: >
+      sh -c "
+        python manage.py migrate --noinput &&
+        python manage.py collectstatic --noinput &&
+        exec gunicorn config.wsgi:application --bind 0.0.0.0:10000 --timeout 120 --workers 3 --max-requests 1000 --max-requests-jitter 50
+      "
+
+  celery_worker:
+    build: .
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "0"
+    depends_on: [redis, web]
+    command: celery -A config worker --loglevel=info
+
+  # IMPORTANTE: rode UM só beat. Dois beats = tarefas diárias duplicadas.
+  celery_beat:
+    build: .
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "0"
+    depends_on: [redis, web]
+    command: celery -A config beat --loglevel=info --schedule /tmp/celerybeat-schedule
