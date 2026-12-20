@@ -6,18 +6,15 @@ import os
 import sys
 from datetime import timedelta
 from pathlib import Path
+
 import dj_database_url
 from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
-from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
 
 DEBUG = os.getenv("DEBUG", "1") == "1"
 
-# SEGURANÇA: em produção (DEBUG=0) a SECRET_KEY é obrigatória no ambiente;
-# o valor "inseguro" abaixo só existe para desenvolvimento local.
 SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-dev-key-troque-em-producao")
 if not DEBUG and SECRET_KEY.startswith("django-insecure"):
     raise ImproperlyConfigured("Defina SECRET_KEY no ambiente quando DEBUG=0.")
@@ -29,10 +26,7 @@ ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
     "0.0.0.0",
-    "i-sgb-backend-1.onrender.com",
-    "i-sgb-backend.onrender.com",
-    "pos.osm.co.mz",
-    "app.pos.osm.co.mz",
+    "chanfar.onrender.com",
     "isge.co.za",
     "www.isge.co.za",
     ".vercel.app",
@@ -46,8 +40,7 @@ if DEBUG:
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:8000",
     "http://127.0.0.1:8000",
-    "https://i-sgb-backend.onrender.com",
-    "https://i-sgb-backend-1.onrender.com",
+    "https://chanfar.onrender.com",
     "https://pos.osm.co.mz",
     "https://app.pos.osm.co.mz",
     "https://isge.co.za",
@@ -92,7 +85,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
-    "corsheaders.middleware.CorsMiddleware",           # ← MOVIDO PARA AQUI
+    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -123,31 +116,19 @@ ASGI_APPLICATION = "config.asgi.application"
 AUTH_USER_MODEL = "accounts.User"
 
 # ── BASE DE DADOS ──────────────────────────────────────────────────────
-# Ordem de escolha (NENHUMA credencial fica escrita no código):
-#   1. DATABASE_URL  (ex.: a connection string do Supabase/Render, no .env)
-#   2. POSTGRES_DB + POSTGRES_USER + ... (Docker/Postgres)
-#   3. SQLite local (desenvolvimento e testes)
-if os.getenv("DATABASE_URL"):
-    DATABASES = {
-        "default": dj_database_url.parse(
-            os.environ["DATABASE_URL"], conn_max_age=600, conn_health_checks=True
-        )
-    }
-elif os.getenv("POSTGRES_DB"):
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.environ["POSTGRES_DB"],
-            "USER": os.getenv("POSTGRES_USER", ""),
-            "PASSWORD": os.getenv("POSTGRES_PASSWORD", ""),
-            "HOST": os.getenv("POSTGRES_HOST", "localhost"),
-            "PORT": os.getenv("POSTGRES_PORT", "5432"),
-        }
-    }
-else:
-    DATABASES = {
-        "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}
-    }
+# Connection string do Supabase (pooler, porta 6543 = transaction mode).
+# A senha foi URL-encoded: '@' → '%40'.
+DATABASES = {
+    "default": dj_database_url.parse(
+        "postgresql://postgres.ttxifequmugyrzaiwpiq:Aventureiro%402020"
+        "@aws-0-eu-central-1.pooler.supabase.com:6543/postgres",
+        conn_max_age=600,
+        conn_health_checks=True,
+    )
+}
+# O pooler do Supabase exige SSL.
+DATABASES["default"].setdefault("OPTIONS", {})
+DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -261,7 +242,6 @@ CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_ALWAYS_EAGER = os.getenv("CELERY_TASK_ALWAYS_EAGER", "1") == "1"
-# Ao rodar `manage.py test`, as tasks (SMS...) executam na hora, sem Redis.
 if "test" in sys.argv:
     CELERY_TASK_ALWAYS_EAGER = True
 
@@ -275,57 +255,38 @@ SMS_GATEWAY_SENDER_ID = os.getenv("SMS_GATEWAY_SENDER_ID", "POSPRO")
 SMS_CREDIT_PRICE = os.getenv("SMS_CREDIT_PRICE", "1.5")
 SMS_CREDIT_CURRENCY = os.getenv("SMS_CREDIT_CURRENCY", "MZN")
 
-# Cron diário do ciclo de vida da conta (D+30 lembrete, D+35 suspensão).
-# Executado pelo processo `celery -A config beat` (ver docker-compose.yml).
 CELERY_BEAT_SCHEDULE = {
-    # Reconciliação: pagamentos ainda "pendentes" são conferidos no Debito Pay
-    # (action=check-status), para o caso de um webhook se perder.
     "reconcile-pending-payments": {
         "task": "billing.tasks.reconcile_pending_payments",
         "schedule": crontab(minute="*/10"),
     },
     "check-account-lifecycle-daily": {
         "task": "accounts.tasks.check_account_lifecycle",
-        "schedule": crontab(hour=2, minute=0),  # 02:00, fuso TIME_ZONE (Africa/Maputo)
+        "schedule": crontab(hour=2, minute=0),
     },
 }
-# Dias entre o lembrete e a suspensão (D+30 -> D+35 = 5 dias).
 ACCOUNT_REMINDER_GRACE_DAYS = int(os.getenv("ACCOUNT_REMINDER_GRACE_DAYS", "5"))
 
 # ── Debito Pay (pagamento dos planos) ──────────────────────────────────
-# Todas as credenciais vêm do ambiente (.env, que NÃO vai para o git).
 DEBITOPAY = {
     "BASE_URL": os.getenv("DEBITOPAY_BASE_URL", "https://gyqoaningqhurhvdugne.supabase.co/functions/v1"),
     "API_KEY": os.getenv("DEBITOPAY_API_KEY", ""),
     "MERCHANT_ID": os.getenv("DEBITOPAY_MERCHANT_ID", ""),
     "WALLET_CODE": os.getenv("DEBITOPAY_WALLET_CODE", ""),
-    # Carteiras por método, se forem diferentes (a documentação mostra que cada
-    # carteira tem um `payment_method` e uma moeda). Ex.:
-    #   DEBITOPAY_WALLET_CODES={"mpesa":"12345","payfast":"67890"}
-    # Métodos sem entrada usam WALLET_CODE.
     "WALLET_CODES": json.loads(os.getenv("DEBITOPAY_WALLET_CODES", "{}") or "{}"),
     "WEBHOOK_SECRET": os.getenv("DEBITOPAY_WEBHOOK_SECRET", ""),
     "TIMEOUT": int(os.getenv("DEBITOPAY_TIMEOUT", "20")),
-    # Documentação oficial: assinatura HMAC-SHA256 (hex) do corpo bruto, no header
-    # `x-webhook-signature` (no formato META do Django: HTTP_X_WEBHOOK_SIGNATURE).
     "SIGNATURE_META_KEY": os.getenv("DEBITOPAY_SIGNATURE_META_KEY", "HTTP_X_WEBHOOK_SIGNATURE"),
-    # A documentação não usa header de timestamp (o timestamp vai no corpo). Deixe
-    # vazio; só preencha se o Debito Pay passar a enviar um header de timestamp.
     "TIMESTAMP_META_KEY": os.getenv("DEBITOPAY_TIMESTAMP_META_KEY", ""),
     "WEBHOOK_TOLERANCE_SECONDS": int(os.getenv("DEBITOPAY_WEBHOOK_TOLERANCE", "300")),
 }
 
-# Origens permitidas no return_url (Visa/Mastercard/PayFast) — evita open-redirect.
 PAYMENT_RETURN_ALLOWED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 
-
 # ── Convites de funcionários ───────────────────────────────────────────
-# Base dos links enviados por SMS/email (página /invite/<token> do frontend).
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 INVITATION_TTL_DAYS = int(os.getenv("INVITATION_TTL_DAYS", "7"))
 
-# Email: sem configuração, os emails aparecem na consola (desenvolvimento).
-# Em produção defina EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD, ...
 EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
 EMAIL_HOST = os.getenv("EMAIL_HOST", "")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
