@@ -10,4 +10,7 @@ python manage.py migrate --noinput
 echo "Coletando arquivos estáticos..."
 python manage.py collectstatic --noinput
 
+echo "Criando/corrigindo superusuário..."
+python manage.py create_superuser
+
 exec "$@"
