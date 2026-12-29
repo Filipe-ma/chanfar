@@ -16,7 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ── Ambiente ───────────────────────────────────────────────────────────
-DEBUG = False
+DEBUG = True
 TESTING = "test" in sys.argv
 
 # Chave fornecida (sem cifrão inicial). Substitui por uma nova se quiseres.
