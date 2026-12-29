@@ -1,6 +1,6 @@
 """
 Settings do backend (Django REST Framework, consumido pelo Next.js).
-DEBUG=True temporário para diagnóstico — base de dados Supabase (Postgres).
+Configuração completa para produção (Render) — base de dados Supabase.
 """
 import json
 import os
@@ -16,7 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ── Ambiente ───────────────────────────────────────────────────────────
-DEBUG = True   # ← TEMPORÁRIO para diagnóstico. Voltar a False depois.
+DEBUG = False
 TESTING = "test" in sys.argv
 
 SECRET_KEY = "pcn4(qbq^2^oa7q9x)i#6gvdq8i8i9l=pt&!&v)vj(u@4hx!"
@@ -158,7 +158,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# ── Segurança HTTP (só aplica quando DEBUG=False) ─────────────────────
+# ── Segurança HTTP (produção) ──────────────────────────────────────────
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
@@ -282,10 +282,10 @@ INVITATION_TTL_DAYS = 7
 # ── Superadmin ─────────────────────────────────────────────────────────
 DJANGO_SUPERUSER_USERNAME = "admin"
 DJANGO_SUPERUSER_EMAIL = "admin@exemplo.co.mz"
-DJANGO_SUPERUSER_PASSWORD = "admin123"
+DJANGO_SUPERUSER_PASSWORD = "admin123"  # ← trocar por senha forte
 
 
-# ── Logging (para os Logs do Render) ───────────────────────────────────
+# ── Logging (tracebacks completos no Render) ───────────────────────────
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
