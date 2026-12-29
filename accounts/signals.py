@@ -18,15 +18,10 @@ def create_default_superuser(sender, **kwargs):
     User = get_user_model()
 
     username = os.environ.get("DJANGO_SUPERUSER_USERNAME", "admin")
-    email = os.environ.get("DJANGO_SUPERUSER_EMAIL", "admin@osm.co.mz")
+    email = os.environ.get("DJANGO_SUPERUSER_EMAIL", "admin@chanfarbilhar.co.mz")
     password = os.environ.get("DJANGO_SUPERUSER_PASSWORD")
     if not password:
-        # SEGURANÇA: nunca criamos o superadmin com uma senha padrão em
-        # produção. Em desenvolvimento (DEBUG) usamos uma senha de teste.
-        if not settings.DEBUG:
-            print("⚠ DJANGO_SUPERUSER_PASSWORD não definida — superadmin NÃO criado.")
-            return
-        password = "123mudar"
+        return  # sem DJANGO_SUPERUSER_PASSWORD não se cria nenhuma conta
 
     # ── Cria (ou corrige) o superusuário ──────────────────────────────
     user = User.objects.filter(username=username).first()
@@ -37,7 +32,6 @@ def create_default_superuser(sender, **kwargs):
             email=email,
             password=password,
         )
-        user.is_company_owner = True
         user.status = "active"
         user.first_name = "Super"
         user.last_name = "Admin"

@@ -1,10 +1,7 @@
 """
 Confirmação / falha / reembolso de pagamentos — UM só caminho para o webhook,
 para a resposta síncrona do M-Pesa e para a reconciliação (check-status).
-Tudo é idempotente: repetir não duplica lançamentos nem reinicia o ciclo.
-
-Resultado de plano:  receita 100% da plataforma + ativa a conta.
-Resultado de venda:  parte da empresa (valor − comissão) + comissão da plataforma.
+Tudo é idempotente: repetir não muda o resultado.
 """
 import logging
 from decimal import Decimal, InvalidOperation
@@ -12,10 +9,7 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.utils import timezone
 
-from accounts.models import AccountStatus, Company
-
-from ..models import LedgerKind, Payment, PaymentKind, PaymentStatus
-from . import ledger
+from ..models import Payment, PaymentStatus
 
 logger = logging.getLogger("billing")
 CENTS = Decimal("0.01")
@@ -49,33 +43,7 @@ def mark_success(payment: Payment, provider_id=None, amount=None, currency=None)
     if provider_id and not payment.payment_id:
         payment.payment_id = str(provider_id)
 
-    company = Company.objects.select_for_update().get(pk=payment.company_id)
-
-    # ------------------------------------------------------------ PLANO
-    if payment.kind == PaymentKind.PLAN:
-        payment.save(update_fields=["status", "paid_at", "payment_id", "updated_at"])
-        # 100% do valor é da plataforma
-        ledger.post(f"pay:{payment.id}:plan_revenue", LedgerKind.PLAN_REVENUE, payment.amount,
-                    payment.currency, company=None, payment=payment, note=f"Plano {payment.plan.name} — {company.name}")
-        if company.account_status == AccountStatus.PENDING_APPROVAL:
-            return "paid_but_not_approved"  # dinheiro registado, mas a conta nunca foi aprovada
-        # ativa/renova/reativa. Os dias vêm do período PAGO (ex.: 3 meses = 90 dias).
-        company.activate(plan=payment.plan, days=payment.period_days or None)
-        return "activated"
-
-    # ------------------------------------------------------------ VENDA
-    fee_percent = company.subscription_plan.transaction_fee_percent if company.subscription_plan_id else Decimal("0")
-    fee = (payment.amount * fee_percent / Decimal("100")).quantize(CENTS)
-    net = payment.amount - fee
-    payment.platform_fee = fee
-    payment.company_net = net
-    payment.save(update_fields=["status", "paid_at", "payment_id", "platform_fee", "company_net", "updated_at"])
-
-    ledger.post(f"pay:{payment.id}:sale_net", LedgerKind.SALE_NET, net, payment.currency,
-                company=company, payment=payment, note=f"Venda {payment.reference}")
-    if fee > 0:
-        ledger.post(f"pay:{payment.id}:sale_fee", LedgerKind.SALE_FEE, fee, payment.currency,
-                    company=None, payment=payment, note=f"Comissão {fee_percent}% — {company.name}")
+    payment.save(update_fields=["status", "paid_at", "payment_id", "updated_at"])
 
     result = "sale_paid"
     sale = payment.sale
@@ -101,7 +69,7 @@ def mark_failed(payment: Payment, new_status=PaymentStatus.FAILED) -> str:
         return f"ignored_after_{payment.status}"
     payment.status = new_status
     payment.save(update_fields=["status", "updated_at"])
-    if payment.kind == PaymentKind.SALE and payment.sale_id:
+    if payment.sale_id:
         from sales import services as sale_services
 
         sale = payment.sale
@@ -113,14 +81,12 @@ def mark_failed(payment: Payment, new_status=PaymentStatus.FAILED) -> str:
 
 
 def mark_refunded(payment: Payment) -> str:
-    """Reembolso: estorna os lançamentos do razão. Não suspende a conta
-    automaticamente (decisão humana)."""
+    """Marca o pagamento e a venda como reembolsados."""
     if payment.status != PaymentStatus.SUCCESS:
         return f"ignored_after_{payment.status}"
     payment.status = PaymentStatus.REFUNDED
     payment.save(update_fields=["status", "updated_at"])
-    ledger.reverse_payment(payment)
-    if payment.kind == PaymentKind.SALE and payment.sale_id:
+    if payment.sale_id:
         payment.sale.payment_status = "refunded"
         payment.sale.save(update_fields=["payment_status"])
     return "refunded"

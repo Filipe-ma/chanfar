@@ -2,8 +2,7 @@
 Pagamento de uma VENDA do POS por Debito Pay (o cliente da empresa paga por
 M-Pesa, e-Mola, mKesh ou cartão).
 
-O dinheiro entra na conta ÚNICA da plataforma; quando o pagamento é confirmado
-o razão (ledger) regista a parte da empresa e a comissão da plataforma.
+O dinheiro entra na conta Debito Pay configurada no .env (a do cliente).
 
 Fluxo:
   1. cria a venda PENDENTE e reserva o stock (tudo numa transação);
@@ -19,7 +18,7 @@ from django.db import transaction
 
 from sales.services import create_sale
 
-from ..models import MOBILE_METHODS, Payment, PaymentKind, PaymentMethod
+from ..models import MOBILE_METHODS, Payment
 from .debitopay_client import DebitoPayClient, DebitoPayError  # noqa: F401
 from .gateway import (SALE_METHODS, PaymentValidationError, clean_phone, dispatch_payment,
                       validate_method_amount, wallet_code_for)
@@ -30,7 +29,7 @@ class SalePaymentService:
         self.client = client or DebitoPayClient()
 
     def create_sale_payment(self, user, items, method, customer_ctx, payer_phone="", customer_phone="",
-                            customer_email="", return_url=""):
+                            customer_email="", return_url="", reseller=False):
         if method not in SALE_METHODS:
             raise PaymentValidationError("Método não disponível para vendas.", "invalid_method")
 
@@ -45,10 +44,11 @@ class SalePaymentService:
                 user, items,
                 payment_type="mobile_money" if method in MOBILE_METHODS else "card",
                 customer_phone=customer_phone or payer_phone, payment_status="pending",
+                reseller=reseller,
             )
             validate_method_amount(method, sale.total, "MZN", payer_phone, return_url)
             payment = Payment.objects.create(
-                company=company, requested_by=user, kind=PaymentKind.SALE, sale=sale,
+                company=company, requested_by=user, sale=sale,
                 idempotency_key=uuid.uuid4().hex, merchant_id=cfg["MERCHANT_ID"],
                 wallet_code=wallet_code_for(method), method=method,
                 amount=sale.total, currency="MZN",

@@ -1,13 +1,4 @@
-"""
-Camada de abstração dos provedores de SMS.
-
-Hoje só existe o MockSmsProvider (loga a mensagem, não envia de verdade).
-Quando você tiver as credenciais do gateway moçambicano, implemente
-`LocalGatewayProvider.send()` com a chamada HTTP real e troque
-`SMS_PROVIDER=local` no .env — nenhum outro código do projeto precisa
-mudar, porque tanto as tasks do Celery quanto as views só falam com
-`get_sms_provider()`.
-"""
+"""Envio de SMS pelo gateway configurado no .env (SMS_GATEWAY_*)."""
 import logging
 
 import requests
@@ -27,19 +18,8 @@ class BaseSmsProvider:
         raise NotImplementedError
 
 
-class MockSmsProvider(BaseSmsProvider):
-    """Não envia nada de verdade - só loga. Usado em desenvolvimento e
-    enquanto o gateway real não está conectado."""
-
-    name = "mock"
-
-    def send(self, to_phone: str, body: str) -> dict:
-        logger.info("[SMS MOCK] para=%s corpo=%s", to_phone, body)
-        return {"success": True, "raw": "mock: mensagem não enviada de verdade"}
-
-
 class LocalGatewayProvider(BaseSmsProvider):
-    """Esqueleto de integração com o gateway SMS moçambicano.
+    """Integração de integração com o gateway SMS moçambicano.
 
     Preencha SMS_GATEWAY_BASE_URL / SMS_GATEWAY_API_KEY no .env quando as
     credenciais chegarem, e ajuste o formato da requisição abaixo conforme
@@ -72,7 +52,4 @@ class LocalGatewayProvider(BaseSmsProvider):
 
 
 def get_sms_provider() -> BaseSmsProvider:
-    provider = settings.SMS_PROVIDER
-    if provider == "local":
-        return LocalGatewayProvider()
-    return MockSmsProvider()
+    return LocalGatewayProvider()

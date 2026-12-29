@@ -1,5 +1,6 @@
 """
 Settings do backend (Django REST Framework, consumido pelo Next.js).
+Versão com configuração hardcoded para deploy no Render (sem .env).
 """
 import json
 import os
@@ -10,47 +11,58 @@ from pathlib import Path
 import dj_database_url
 from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
+from decouple import config
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-DEBUG = os.getenv("DEBUG", "1") == "1"
 
-SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-dev-key-troque-em-producao")
-if not DEBUG and SECRET_KEY.startswith("django-insecure"):
-    raise ImproperlyConfigured("Defina SECRET_KEY no ambiente quando DEBUG=0.")
+# ── Helpers ────────────────────────────────────────────────────────────
+def _list(name: str) -> list:
+    """Lê lista separada por vírgula do .env (fallback vazio)."""
+    return [v.strip() for v in config(name, default="").split(",") if v.strip()]
 
-# ── HOSTS ──────────────────────────────────────────────────────────────
+
+# ── Ambiente ───────────────────────────────────────────────────────────
+# Produção no Render: DEBUG=0. Para dev local, mude para True.
+DEBUG = False
+TESTING = "test" in sys.argv
+
+# Chave gerada para produção. Substitua por uma sua:
+#   python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+SECRET_KEY = "django-insecure-troque-esta-chave-por-uma-gerada-com-get_random_secret_key-9f3a7c2e1b8d4f6a"
+
+if not (DEBUG or TESTING) and (len(SECRET_KEY) < 32 or SECRET_KEY.startswith("django-insecure")):
+    raise ImproperlyConfigured(
+        "Defina uma SECRET_KEY aleatória com pelo menos 32 caracteres e sem o prefixo 'django-insecure'."
+    )
+
+# ── Hosts / CSRF ───────────────────────────────────────────────────────
 _RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")
 
 ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
-    "0.0.0.0",
-    "chanfar.onrender.com",
-    "isge.co.za",
-    "www.isge.co.za",
-    ".vercel.app",
+    "chanfarbilhar.osm.co.mz",
+    "chanfar-prpt.onrender.com",  # ajuste para o nome real do seu serviço no Render
 ]
-if _RENDER_HOST:
+if _RENDER_HOST and _RENDER_HOST not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_RENDER_HOST)
 
-if DEBUG:
-    ALLOWED_HOSTS = ["*"]
-
+# O admin do Django usa cookies/CSRF; a app usa o proxy do Next.
 CSRF_TRUSTED_ORIGINS = [
-    "http://localhost:8000",
-    "http://127.0.0.1:8000",
-    "https://chanfar.onrender.com",
-    "https://pos.osm.co.mz",
-    "https://app.pos.osm.co.mz",
-    "https://isge.co.za",
-    "https://www.isge.co.za",
-    "https://*.vercel.app",
+    "https://chanfarbilhar.osm.co.mz",
+    "https://chanfar-prpt.onrender.com",  # ajuste para o nome real do seu serviço no Render
 ]
 if _RENDER_HOST:
-    CSRF_TRUSTED_ORIGINS.append(f"https://{_RENDER_HOST}")
+    _render_origin = f"https://{_RENDER_HOST}"
+    if _render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_render_origin)
+
+# Dias de tolerância depois de "pago até", antes de bloquear.
+LICENSE_GRACE_DAYS = 5
 
 
+# ── Apps ───────────────────────────────────────────────────────────────
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -61,31 +73,24 @@ INSTALLED_APPS = [
 
     "rest_framework",
     "rest_framework_simplejwt",
-    "corsheaders",
+    "rest_framework_simplejwt.token_blacklist",
     "django_celery_results",
     "drf_spectacular",
 
-    "accounts.apps.AccountsConfig",   # ← garante o ready() e o carregamento dos signals
+    "accounts.apps.AccountsConfig",
     "inventory",
     "sales",
+    "suppliers",
+    "maintenance",
     "billing",
+    "finance",
     "notifications",
 ]
 
-# ⚠️ ORDEM CORRETA (documentação oficial do django-cors-headers):
-#   1. SecurityMiddleware
-#   2. SessionMiddleware
-#   3. CorsMiddleware  ← AQUI (depois de Session, antes de Common)
-#   4. CommonMiddleware
-#   5. CsrfViewMiddleware
-#   6. AuthenticationMiddleware
-#   7. MessageMiddleware
-#   8. XFrameOptionsMiddleware
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
-    "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
@@ -115,21 +120,39 @@ ASGI_APPLICATION = "config.asgi.application"
 
 AUTH_USER_MODEL = "accounts.User"
 
-# ── BASE DE DADOS ──────────────────────────────────────────────────────
-# Connection string do Supabase (pooler, porta 6543 = transaction mode).
-# A senha foi URL-encoded: '@' → '%40'.
-DATABASES = {
-    "default": dj_database_url.parse(
-        "postgresql://postgres.ttxifequmugyrzaiwpiq:Aventureiro%402020"
-        "@aws-0-eu-central-1.pooler.supabase.com:6543/postgres",
-        conn_max_age=600,
-        conn_health_checks=True,
-    )
-}
-# O pooler do Supabase exige SSL.
-DATABASES["default"].setdefault("OPTIONS", {})
-DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")
 
+# ── BASE DE DADOS ──────────────────────────────────────────────────────
+# Supabase (novo projeto) — pooler session mode (porta 5432) recomendado para Django.
+# Senha com '@' percent-encoded como '%40'.
+# Se preferir transaction mode (6543), troque a porta e adicione
+# DISABLE_SERVER_SIDE_CURSORS=True em OPTIONS.
+_DATABASE_URL = (
+    "postgresql://postgres.uxymyvgzvcnztpqpcbuj:Aventureiro%402020"
+    "@aws-1-eu-west-2.pooler.supabase.com:5432/postgres"
+)
+
+if _DATABASE_URL:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            _DATABASE_URL,
+            conn_max_age=600,
+            conn_health_checks=True,
+        )
+    }
+    DATABASES["default"].setdefault("OPTIONS", {})
+    DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")
+    # Pooler em transaction mode (6543) não suporta cursores server-side:
+    # DATABASES["default"]["OPTIONS"]["DISABLE_SERVER_SIDE_CURSORS"] = True
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+
+
+# ── Password validators ────────────────────────────────────────────────
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -137,69 +160,38 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
+
+# ── i18n / TZ ──────────────────────────────────────────────────────────
 LANGUAGE_CODE = "pt"
 LANGUAGES = [("pt", "Português"), ("en", "English")]
-TIME_ZONE = os.getenv("TIME_ZONE", "Africa/Maputo")
+TIME_ZONE = "Africa/Maputo"
 USE_I18N = True
 USE_TZ = True
 
+
+# ── Static ─────────────────────────────────────────────────────────────
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# ── CORS / Next.js ─────────────────────────────────────────────────────
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "https://isge.co.za",
-    "https://www.isge.co.za",
-    "https://pos.osm.co.mz",
-    "https://app.pos.osm.co.mz",
-    "https://i-sgb-backend.onrender.com",
-    "https://i-sgb-backend-1.onrender.com",
-]
 
-_extra_cors = os.getenv("CORS_ALLOWED_ORIGINS", "")
-if _extra_cors:
-    CORS_ALLOWED_ORIGINS.extend(
-        [o.strip() for o in _extra_cors.split(",") if o.strip()]
-    )
+# ── Segurança HTTP ─────────────────────────────────────────────────────
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
+SESSION_COOKIE_HTTPONLY = True
 
-CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https://i-sgb-.*\.vercel\.app$",
-    r"^https://.*\.vercel\.app$",
-]
+if not (DEBUG or TESTING):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
-CORS_ALLOW_CREDENTIALS = True
 
-CORS_ALLOW_HEADERS = [
-    "accept",
-    "accept-encoding",
-    "authorization",
-    "content-type",
-    "dnt",
-    "origin",
-    "user-agent",
-    "x-csrftoken",
-    "x-requested-with",
-]
-
-CORS_ALLOW_METHODS = [
-    "DELETE",
-    "GET",
-    "OPTIONS",
-    "PATCH",
-    "POST",
-    "PUT",
-]
-
-# ── CSRF ───────────────────────────────────────────────────────────────
-CSRF_COOKIE_SAMESITE = "None"
-CSRF_COOKIE_SECURE = True
-SESSION_COOKIE_SAMESITE = "None"
-SESSION_COOKIE_SECURE = True
-
-# ── Django REST Framework + JWT ────────────────────────────────────────
+# ── DRF + JWT ──────────────────────────────────────────────────────────
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -210,6 +202,7 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min"},
 }
 
 SIMPLE_JWT = {
@@ -219,78 +212,88 @@ SIMPLE_JWT = {
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
+if not DEBUG:
+    REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = (
+        "rest_framework.renderers.JSONRenderer",
+    )
+
 SPECTACULAR_SETTINGS = {
     "TITLE": "POS Pro API",
     "DESCRIPTION": "API do backend multiempresa (Django) consumida pelo frontend Next.js.",
     "VERSION": "1.0.0",
 }
 
+
+# ── Storage ────────────────────────────────────────────────────────────
 STORAGES = {
-    "default": {
-        "BACKEND": "django.core.files.storage.FileSystemStorage",
-    },
-    "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
-    },
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 
+
 # ── Celery / Redis ─────────────────────────────────────────────────────
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+CELERY_BROKER_URL = "redis://localhost:6379/0"
 CELERY_RESULT_BACKEND = "django-db"
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
-CELERY_TASK_ALWAYS_EAGER = os.getenv("CELERY_TASK_ALWAYS_EAGER", "1") == "1"
-if "test" in sys.argv:
+CELERY_TASK_ALWAYS_EAGER = True  # sem worker/Redis em prod; tasks rodam síncronas
+if TESTING:
     CELERY_TASK_ALWAYS_EAGER = True
-
-# ── SMS ────────────────────────────────────────────────────────────────
-SMS_PROVIDER = os.getenv("SMS_PROVIDER", "mock")
-SMS_GATEWAY_BASE_URL = os.getenv("SMS_GATEWAY_BASE_URL", "")
-SMS_GATEWAY_API_KEY = os.getenv("SMS_GATEWAY_API_KEY", "")
-SMS_GATEWAY_SENDER_ID = os.getenv("SMS_GATEWAY_SENDER_ID", "POSPRO")
-
-# ── Billing: créditos de SMS ───────────────────────────────────────────
-SMS_CREDIT_PRICE = os.getenv("SMS_CREDIT_PRICE", "1.5")
-SMS_CREDIT_CURRENCY = os.getenv("SMS_CREDIT_CURRENCY", "MZN")
 
 CELERY_BEAT_SCHEDULE = {
     "reconcile-pending-payments": {
         "task": "billing.tasks.reconcile_pending_payments",
         "schedule": crontab(minute="*/10"),
     },
-    "check-account-lifecycle-daily": {
-        "task": "accounts.tasks.check_account_lifecycle",
-        "schedule": crontab(hour=2, minute=0),
-    },
 }
-ACCOUNT_REMINDER_GRACE_DAYS = int(os.getenv("ACCOUNT_REMINDER_GRACE_DAYS", "5"))
 
-# ── Debito Pay (pagamento dos planos) ──────────────────────────────────
+
+# ── SMS ────────────────────────────────────────────────────────────────
+SMS_PROVIDER = "mock"
+SMS_GATEWAY_BASE_URL = ""
+SMS_GATEWAY_API_KEY = ""
+SMS_GATEWAY_SENDER_ID = "POSPRO"
+SMS_CREDIT_PRICE = 1.5
+SMS_CREDIT_CURRENCY = "MZN"
+
+
+# ── Debito Pay ─────────────────────────────────────────────────────────
 DEBITOPAY = {
-    "BASE_URL": os.getenv("DEBITOPAY_BASE_URL", "https://gyqoaningqhurhvdugne.supabase.co/functions/v1"),
-    "API_KEY": os.getenv("DEBITOPAY_API_KEY", ""),
-    "MERCHANT_ID": os.getenv("DEBITOPAY_MERCHANT_ID", ""),
-    "WALLET_CODE": os.getenv("DEBITOPAY_WALLET_CODE", ""),
-    "WALLET_CODES": json.loads(os.getenv("DEBITOPAY_WALLET_CODES", "{}") or "{}"),
-    "WEBHOOK_SECRET": os.getenv("DEBITOPAY_WEBHOOK_SECRET", ""),
-    "TIMEOUT": int(os.getenv("DEBITOPAY_TIMEOUT", "20")),
-    "SIGNATURE_META_KEY": os.getenv("DEBITOPAY_SIGNATURE_META_KEY", "HTTP_X_WEBHOOK_SIGNATURE"),
-    "TIMESTAMP_META_KEY": os.getenv("DEBITOPAY_TIMESTAMP_META_KEY", ""),
-    "WEBHOOK_TOLERANCE_SECONDS": int(os.getenv("DEBITOPAY_WEBHOOK_TOLERANCE", "300")),
+    "BASE_URL": "https://gyqoaningqhurhvdugne.supabase.co/functions/v1",
+    "API_KEY": "",  # ⚠️ ROTACIONE esta chave
+    "MERCHANT_ID": "8d6ca089-0426-48ec-a239-75efe85437a7",
+    "WALLET_CODE": "68376",
+    "WALLET_CODES": json.loads("{}"),
+    "WEBHOOK_SECRET": "",
+    "TIMEOUT": 20,
+    "SIGNATURE_META_KEY": "HTTP_X_WEBHOOK_SIGNATURE",
+    "TIMESTAMP_META_KEY": "",
+    "WEBHOOK_TOLERANCE_SECONDS": 300,
 }
 
-PAYMENT_RETURN_ALLOWED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 
-# ── Convites de funcionários ───────────────────────────────────────────
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
-INVITATION_TTL_DAYS = int(os.getenv("INVITATION_TTL_DAYS", "7"))
+# ── Frontend / pagamentos ──────────────────────────────────────────────
+FRONTEND_URL = "https://chanfarbilhar.osm.co.mz"
+PAYMENT_RETURN_ALLOWED_ORIGINS = [FRONTEND_URL]
 
-EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
-EMAIL_HOST = os.getenv("EMAIL_HOST", "")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "1") == "1"
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "POS Pro <no-reply@pospro.co.mz>")
+
+# ── Email ──────────────────────────────────────────────────────────────
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+EMAIL_HOST = ""
+EMAIL_PORT = 587
+EMAIL_HOST_USER = ""
+EMAIL_HOST_PASSWORD = ""
+EMAIL_USE_TLS = True
+DEFAULT_FROM_EMAIL = "POS Pro <no-reply@pospro.co.mz>"
+
+
+# ── Convites ───────────────────────────────────────────────────────────
+INVITATION_TTL_DAYS = 7
+
+
+# ── Superadmin ─────────────────────────────────────────────────────────
+DJANGO_SUPERUSER_USERNAME = "admin"
+DJANGO_SUPERUSER_EMAIL = "admin@exemplo.co.mz"
+DJANGO_SUPERUSER_PASSWORD = "admin123"  # ⚠️ TROQUE por senha forte antes do deploy

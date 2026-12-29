@@ -1,10 +1,8 @@
 """
-Dados REAIS do dashboard (substituem os MOCK_* que existiam no frontend).
+Dados REAIS do dashboard.
 
 Tudo é calculado a partir das vendas (Sale) da empresa do utilizador.
 Os blocos "A receber" e "Marketplace" devolvem 0: ainda não existem
-modelos de contas a receber nem de marketplace no backend (ver notas
-de entrega). Assim o dashboard não mostra números inventados.
 """
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -12,6 +10,8 @@ from decimal import Decimal
 from django.db.models import Count, Sum
 from django.db.models.functions import TruncDate, TruncMonth, TruncYear
 from django.utils import timezone
+
+from finance.models import CustomerPayment
 
 from .models import Sale
 
@@ -42,6 +42,14 @@ def _change_pct(current: Decimal, previous: Decimal) -> float:
     return round(float((current - previous) / previous * 100), 1)
 
 
+def _receivables(company, today):
+    unpaid = CustomerPayment.objects.filter(company=company, data_pagamento__isnull=True)
+    return {
+        "receivable": float(unpaid.aggregate(v=Sum("valor_total"))["v"] or 0),
+        "overdue_receivables": unpaid.filter(data_vencimento__lt=today).count(),
+    }
+
+
 def _totals(qs, start: date, end: date):
     agg = qs.filter(created_at__gte=_day_start(start), created_at__lt=_day_start(end)).aggregate(
         n=Count("id"), total=Sum("total")
@@ -66,11 +74,7 @@ def build_dashboard(company, period: str = "month") -> dict:
         "revenue": float(revenue),
         "revenue_change": _change_pct(revenue, prev_revenue),
         "average_ticket": float(revenue / count) if count else 0,
-        # Sem modelos no backend (ainda): 0, nunca valores inventados.
-        "receivable": 0,
-        "overdue_receivables": 0,
-        "marketplace_proposals": 0,
-        "new_marketplace_proposals": 0,
+        **_receivables(company, today),
     }
 
     # ---- Gráficos: série diária / semanal / mensal / anual ----------------
@@ -135,5 +139,4 @@ def build_dashboard(company, period: str = "month") -> dict:
         "kpis": kpis,
         "chart": {"daily": daily, "weekly": weekly, "monthly": monthly, "yearly": yearly},
         "recent_transactions": recent,
-        "recent_proposals": [],  # sem modelo de marketplace ainda
     }

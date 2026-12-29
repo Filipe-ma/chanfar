@@ -17,7 +17,8 @@ from .models import Sale, SaleItem
 
 
 @transaction.atomic
-def create_sale(user, items_data, payment_type="cash", customer_phone="", payment_status="paid") -> Sale:
+def create_sale(user, items_data, payment_type="cash", customer_phone="", payment_status="paid",
+                reseller=False) -> Sale:
     """Cria a venda inteira numa transação: valida stock, calcula totais com os
     preços DO SERVIDOR (nunca do cliente) e debita o stock."""
     company = user.company
@@ -38,22 +39,25 @@ def create_sale(user, items_data, payment_type="cash", customer_phone="", paymen
             raise serializers.ValidationError(
                 {"items": f"Estoque insuficiente para '{product.name}' (disponível: {product.qty})"}
             )
-        line_subtotal = product.sales_price * qty
+        price = product.sales_price
+        if reseller and product.reseller_price is not None:
+            price = product.reseller_price
+        line_subtotal = price * qty
         line_tax = (line_subtotal * product.tax_category.percentage / Decimal("100")).quantize(Decimal("0.01"))
         subtotal += line_subtotal
         tax_total += line_tax
-        line_items.append((product, qty, line_tax))
+        line_items.append((product, qty, price, line_tax))
 
     sale = Sale.objects.create(
         company=company, user=user, customer_phone=customer_phone or "",
-        payment_type=payment_type, payment_status=payment_status,
+        payment_type=payment_type, payment_status=payment_status, is_reseller=reseller,
         subtotal=subtotal, tax_total=tax_total, total=subtotal + tax_total,
     )
-    for product, qty, line_tax in line_items:
+    for product, qty, price, line_tax in line_items:
         SaleItem.objects.create(
             sale=sale, product=product, barcode=product.barcode, name=product.name,
-            qty=qty, unit_price=product.sales_price, tax_amount=line_tax,
-            line_total=(product.sales_price * qty) + line_tax,
+            qty=qty, unit_price=price, tax_amount=line_tax,
+            line_total=(price * qty) + line_tax,
         )
         product.qty -= qty
         product.save(update_fields=["qty"])

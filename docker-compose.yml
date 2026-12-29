@@ -1,5 +1,4 @@
-# Serviços: API (gunicorn), Redis, worker Celery e Celery Beat (tarefas diárias:
-# lembrete D+30 e suspensão D+35 das contas).
+# Serviços: API (gunicorn), Redis, worker Celery e Celery Beat (reconciliação de pagamentos).
 # O banco de dados NÃO está aqui: use DATABASE_URL no .env (ex.: Supabase) ou
 # adicione um serviço postgres e as variáveis POSTGRES_*.
 services:
@@ -38,7 +37,7 @@ services:
     depends_on: [redis, web]
     command: celery -A config worker --loglevel=info
 
-  # IMPORTANTE: rode UM só beat. Dois beats = tarefas diárias duplicadas.
+  # IMPORTANTE: rode UM só beat. Dois beats = tarefas agendadas duplicadas.
   celery_beat:
     build: .
     restart: unless-stopped

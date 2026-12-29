@@ -1,28 +1,16 @@
 import logging
 
 from celery import shared_task
+from django.conf import settings
 from django.utils import timezone
 
 from .providers import SmsSendError, get_sms_provider
 
 logger = logging.getLogger("notifications")
 
-# Só estes eventos consomem créditos da carteira da empresa: são
-# mensagens que a empresa manda para os PRÓPRIOS clientes (ex:
-# confirmação de venda). Mensagens administrativas/do sistema (conta
-# criada, empresa criada, funcionário aprovado, recarga confirmada) são
-# sempre gratuitas, senão a primeira mensagem do sistema já falharia por
-# falta de crédito antes da empresa nunca ter comprado nada.
-BILLABLE_EVENTS = {"sale_completed"}
-
-
 @shared_task(bind=True, max_retries=3, default_retry_delay=30)
 def send_sms_task(self, to_phone: str, body: str, event: str = "other", company_id: int | None = None):
-    """Envia um SMS de forma assíncrona (via Celery) e registra o
-    resultado. Só debita crédito da carteira para eventos em
-    BILLABLE_EVENTS; sem crédito nesses casos, a mensagem fica marcada
-    como 'skipped_no_credit' e não é enviada (evita gerar custo/erro no
-    gateway e permite ao dono da empresa saber que precisa recarregar)."""
+    """Envia um SMS de forma assíncrona e regista o resultado."""
     from .models import SmsMessage
 
     company = None
@@ -30,18 +18,12 @@ def send_sms_task(self, to_phone: str, body: str, event: str = "other", company_
         from accounts.models import Company
         company = Company.objects.filter(pk=company_id).first()
 
+    if not settings.SMS_GATEWAY_API_KEY:
+        return {"success": False}  # SMS por configurar: não há nada a enviar
+
     message = SmsMessage.objects.create(
         company=company, to_phone=to_phone, body=body, event=event, status="queued"
     )
-
-    if company is not None and event in BILLABLE_EVENTS:
-        from billing.models import SmsWallet
-        wallet, _ = SmsWallet.objects.get_or_create(company=company)
-        if not wallet.debit_one():
-            message.status = "skipped_no_credit"
-            message.save(update_fields=["status"])
-            logger.warning("SMS não enviado (sem crédito): empresa=%s telefone=%s", company_id, to_phone)
-            return {"success": False, "reason": "no_credit"}
 
     provider = get_sms_provider()
     try:
