@@ -16,7 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ── Ambiente ───────────────────────────────────────────────────────────
-DEBUG = True
+DEBUG = False
 TESTING = "test" in sys.argv
 
 # Chave fornecida (sem cifrão inicial). Substitui por uma nova se quiseres.
@@ -33,6 +33,7 @@ _RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")
 
 ALLOWED_HOSTS = [
     "chanfarbilhar.osm.co.mz",
+    "app.chanfar.osm.co.mz",
     "localhost",
     "127.0.0.1",
 ]
@@ -41,6 +42,7 @@ if _RENDER_HOST and _RENDER_HOST not in ALLOWED_HOSTS:
 
 CSRF_TRUSTED_ORIGINS = [
     "https://chanfarbilhar.osm.co.mz",
+    "https://app.chanfar.osm.co.mz",
 ]
 if _RENDER_HOST:
     _render_origin = f"https://{_RENDER_HOST}"
@@ -50,6 +52,7 @@ if _RENDER_HOST:
 # CORS (se usares django-cors-headers; caso contrário fica apenas como referência)
 CORS_ALLOWED_ORIGINS = [
     "https://chanfarbilhar.osm.co.mz",
+    "https://app.chanfar.osm.co.mz",
 ]
 
 # Dias de tolerância depois de "pago até", antes de bloquear.
