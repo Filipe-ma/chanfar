@@ -1,6 +1,6 @@
 """
 Settings do backend (Django REST Framework, consumido pelo Next.js).
-Configuração completa para produção (Render) — sem .env.
+DEBUG=True temporário para diagnóstico — base de dados Supabase (Postgres).
 """
 import json
 import os
@@ -16,10 +16,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ── Ambiente ───────────────────────────────────────────────────────────
-DEBUG = False
+DEBUG = True   # ← TEMPORÁRIO para diagnóstico. Voltar a False depois.
 TESTING = "test" in sys.argv
 
-# Chave fornecida (sem cifrão inicial). Substitui por uma nova se quiseres.
 SECRET_KEY = "pcn4(qbq^2^oa7q9x)i#6gvdq8i8i9l=pt&!&v)vj(u@4hx!"
 
 if not (DEBUG or TESTING) and len(SECRET_KEY) < 32:
@@ -49,13 +48,11 @@ if _RENDER_HOST:
     if _render_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(_render_origin)
 
-# CORS (se usares django-cors-headers; caso contrário fica apenas como referência)
 CORS_ALLOWED_ORIGINS = [
     "https://chanfarbilhar.osm.co.mz",
     "https://app.chanfar.osm.co.mz",
 ]
 
-# Dias de tolerância depois de "pago até", antes de bloquear.
 LICENSE_GRACE_DAYS = 5
 
 
@@ -118,33 +115,22 @@ ASGI_APPLICATION = "config.asgi.application"
 AUTH_USER_MODEL = "accounts.User"
 
 
-# ── BASE DE DADOS (Supabase) ───────────────────────────────────────────
+# ── BASE DE DADOS (Supabase Postgres) ──────────────────────────────────
 # Pooler session mode (5432) recomendado para Django.
-# Se usares transaction mode (6543), descomenta DISABLE_SERVER_SIDE_CURSORS.
 _DATABASE_URL = (
     "postgresql://postgres.uxymyvgzvcnztpqpcbuj:Aventureiro%402020"
     "@aws-1-eu-west-2.pooler.supabase.com:5432/postgres"
 )
 
-if _DATABASE_URL:
-    DATABASES = {
-        "default": dj_database_url.parse(
-            _DATABASE_URL,
-            conn_max_age=600,
-            conn_health_checks=True,
-        )
-    }
-    DATABASES["default"].setdefault("OPTIONS", {})
-    DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")
-    # Para porta 6543 (transaction mode), descomenta:
-    # DATABASES["default"]["OPTIONS"]["DISABLE_SERVER_SIDE_CURSORS"] = True
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
-        }
-    }
+DATABASES = {
+    "default": dj_database_url.parse(
+        _DATABASE_URL,
+        conn_max_age=600,
+        conn_health_checks=True,
+    )
+}
+DATABASES["default"].setdefault("OPTIONS", {})
+DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")
 
 
 # ── Password validators ────────────────────────────────────────────────
@@ -172,7 +158,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# ── Segurança HTTP (produção) ──────────────────────────────────────────
+# ── Segurança HTTP (só aplica quando DEBUG=False) ─────────────────────
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
@@ -262,11 +248,11 @@ SMS_CREDIT_CURRENCY = "MZN"
 # ── Debito Pay ─────────────────────────────────────────────────────────
 DEBITOPAY = {
     "BASE_URL": "https://gyqoaningqhurhvdugne.supabase.co/functions/v1",
-    "API_KEY": "",           # ← preencher com a chave rotacionada
+    "API_KEY": "",
     "MERCHANT_ID": "8d6ca089-0426-48ec-a239-75efe85437a7",
     "WALLET_CODE": "68376",
     "WALLET_CODES": json.loads("{}"),
-    "WEBHOOK_SECRET": "",    # ← preencher se usares validação de assinatura
+    "WEBHOOK_SECRET": "",
     "TIMEOUT": 20,
     "SIGNATURE_META_KEY": "HTTP_X_WEBHOOK_SIGNATURE",
     "TIMESTAMP_META_KEY": "",
@@ -296,10 +282,10 @@ INVITATION_TTL_DAYS = 7
 # ── Superadmin ─────────────────────────────────────────────────────────
 DJANGO_SUPERUSER_USERNAME = "admin"
 DJANGO_SUPERUSER_EMAIL = "admin@exemplo.co.mz"
-DJANGO_SUPERUSER_PASSWORD = "admin123"  # ← trocar por senha forte
+DJANGO_SUPERUSER_PASSWORD = "admin123"
 
 
-# ── Logging (tracebacks completos no Render com DEBUG=False) ──────────
+# ── Logging (para os Logs do Render) ───────────────────────────────────
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
