@@ -16,7 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 # ── Ambiente ───────────────────────────────────────────────────────────
-DEBUG = 0
+DEBUG = False
 TESTING = "test" in sys.argv
 
 # Chave fornecida (sem cifrão inicial). Substitui por uma nova se quiseres.
@@ -297,3 +297,38 @@ INVITATION_TTL_DAYS = 7
 DJANGO_SUPERUSER_USERNAME = "admin"
 DJANGO_SUPERUSER_EMAIL = "admin@exemplo.co.mz"
 DJANGO_SUPERUSER_PASSWORD = "admin123"  # ← trocar por senha forte
+
+
+# ── Logging (tracebacks completos no Render com DEBUG=False) ──────────
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "{levelname} {asctime} {module} {process:d} {thread:d} {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": "ERROR",
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+        "django.request": {
+            "handlers": ["console"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+    },
+}
