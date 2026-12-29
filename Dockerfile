@@ -21,6 +21,9 @@ RUN pip install --no-cache-dir -r requirements.txt gunicorn
 # Copia todo o projeto
 COPY . .
 
-# Aplica migrations e inicia Gunicorn
-CMD ["sh", "-c", "python manage.py migrate && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120"]
+# Torna o entrypoint executável
+RUN chmod +x /app/entrypoint.sh
 
+# Usa o entrypoint.sh (wait_for_db → migrate → collectstatic → create_superuser → gunicorn)
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "120"]
