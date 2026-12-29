@@ -1,6 +1,6 @@
 """
 Settings do backend (Django REST Framework, consumido pelo Next.js).
-Versão com configuração hardcoded para deploy no Render (sem .env).
+Configuração completa para produção (Render) — sem .env.
 """
 import json
 import os
@@ -11,52 +11,46 @@ from pathlib import Path
 import dj_database_url
 from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
-from decouple import config
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-# ── Helpers ────────────────────────────────────────────────────────────
-def _list(name: str) -> list:
-    """Lê lista separada por vírgula do .env (fallback vazio)."""
-    return [v.strip() for v in config(name, default="").split(",") if v.strip()]
-
-
 # ── Ambiente ───────────────────────────────────────────────────────────
-# Produção no Render: DEBUG=0. Para dev local, mude para True.
 DEBUG = False
 TESTING = "test" in sys.argv
 
-# Chave gerada para produção. Substitua por uma sua:
-#   python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
-SECRET_KEY = "django-insecure-troque-esta-chave-por-uma-gerada-com-get_random_secret_key-9f3a7c2e1b8d4f6a"
+# Chave fornecida (sem cifrão inicial). Substitui por uma nova se quiseres.
+SECRET_KEY = "pcn4(qbq^2^oa7q9x)i#6gvdq8i8i9l=pt&!&v)vj(u@4hx!"
 
-if not (DEBUG or TESTING) and (len(SECRET_KEY) < 32 or SECRET_KEY.startswith("django-insecure")):
+if not (DEBUG or TESTING) and len(SECRET_KEY) < 32:
     raise ImproperlyConfigured(
-        "Defina uma SECRET_KEY aleatória com pelo menos 32 caracteres e sem o prefixo 'django-insecure'."
+        "SECRET_KEY demasiado curta (mínimo 32 caracteres)."
     )
+
 
 # ── Hosts / CSRF ───────────────────────────────────────────────────────
 _RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "")
 
 ALLOWED_HOSTS = [
+    "chanfarbilhar.osm.co.mz",
     "localhost",
     "127.0.0.1",
-    "chanfarbilhar.osm.co.mz",
-    "chanfar-prpt.onrender.com",  # ajuste para o nome real do seu serviço no Render
 ]
 if _RENDER_HOST and _RENDER_HOST not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(_RENDER_HOST)
 
-# O admin do Django usa cookies/CSRF; a app usa o proxy do Next.
 CSRF_TRUSTED_ORIGINS = [
     "https://chanfarbilhar.osm.co.mz",
-    "https://chanfar-prpt.onrender.com",  # ajuste para o nome real do seu serviço no Render
 ]
 if _RENDER_HOST:
     _render_origin = f"https://{_RENDER_HOST}"
     if _render_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(_render_origin)
+
+# CORS (se usares django-cors-headers; caso contrário fica apenas como referência)
+CORS_ALLOWED_ORIGINS = [
+    "https://chanfarbilhar.osm.co.mz",
+]
 
 # Dias de tolerância depois de "pago até", antes de bloquear.
 LICENSE_GRACE_DAYS = 5
@@ -121,11 +115,9 @@ ASGI_APPLICATION = "config.asgi.application"
 AUTH_USER_MODEL = "accounts.User"
 
 
-# ── BASE DE DADOS ──────────────────────────────────────────────────────
-# Supabase (novo projeto) — pooler session mode (porta 5432) recomendado para Django.
-# Senha com '@' percent-encoded como '%40'.
-# Se preferir transaction mode (6543), troque a porta e adicione
-# DISABLE_SERVER_SIDE_CURSORS=True em OPTIONS.
+# ── BASE DE DADOS (Supabase) ───────────────────────────────────────────
+# Pooler session mode (5432) recomendado para Django.
+# Se usares transaction mode (6543), descomenta DISABLE_SERVER_SIDE_CURSORS.
 _DATABASE_URL = (
     "postgresql://postgres.uxymyvgzvcnztpqpcbuj:Aventureiro%402020"
     "@aws-1-eu-west-2.pooler.supabase.com:5432/postgres"
@@ -141,7 +133,7 @@ if _DATABASE_URL:
     }
     DATABASES["default"].setdefault("OPTIONS", {})
     DATABASES["default"]["OPTIONS"].setdefault("sslmode", "require")
-    # Pooler em transaction mode (6543) não suporta cursores server-side:
+    # Para porta 6543 (transaction mode), descomenta:
     # DATABASES["default"]["OPTIONS"]["DISABLE_SERVER_SIDE_CURSORS"] = True
 else:
     DATABASES = {
@@ -169,17 +161,20 @@ USE_I18N = True
 USE_TZ = True
 
 
-# ── Static ─────────────────────────────────────────────────────────────
+# ── Static / Media ─────────────────────────────────────────────────────
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# ── Segurança HTTP ─────────────────────────────────────────────────────
+# ── Segurança HTTP (produção) ──────────────────────────────────────────
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
 
 if not (DEBUG or TESTING):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -238,9 +233,11 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
-CELERY_TASK_ALWAYS_EAGER = True  # sem worker/Redis em prod; tasks rodam síncronas
+CELERY_TASK_ALWAYS_EAGER = True
 if TESTING:
     CELERY_TASK_ALWAYS_EAGER = True
+
+ACCOUNT_REMINDER_GRACE_DAYS = 5
 
 CELERY_BEAT_SCHEDULE = {
     "reconcile-pending-payments": {
@@ -262,11 +259,11 @@ SMS_CREDIT_CURRENCY = "MZN"
 # ── Debito Pay ─────────────────────────────────────────────────────────
 DEBITOPAY = {
     "BASE_URL": "https://gyqoaningqhurhvdugne.supabase.co/functions/v1",
-    "API_KEY": "",  # ⚠️ ROTACIONE esta chave
+    "API_KEY": "",           # ← preencher com a chave rotacionada
     "MERCHANT_ID": "8d6ca089-0426-48ec-a239-75efe85437a7",
     "WALLET_CODE": "68376",
     "WALLET_CODES": json.loads("{}"),
-    "WEBHOOK_SECRET": "",
+    "WEBHOOK_SECRET": "",    # ← preencher se usares validação de assinatura
     "TIMEOUT": 20,
     "SIGNATURE_META_KEY": "HTTP_X_WEBHOOK_SIGNATURE",
     "TIMESTAMP_META_KEY": "",
@@ -296,4 +293,4 @@ INVITATION_TTL_DAYS = 7
 # ── Superadmin ─────────────────────────────────────────────────────────
 DJANGO_SUPERUSER_USERNAME = "admin"
 DJANGO_SUPERUSER_EMAIL = "admin@exemplo.co.mz"
-DJANGO_SUPERUSER_PASSWORD = "admin123"  # ⚠️ TROQUE por senha forte antes do deploy
+DJANGO_SUPERUSER_PASSWORD = "admin123"  # ← trocar por senha forte
